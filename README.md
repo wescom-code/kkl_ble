@@ -190,3 +190,50 @@ No special configuration is required! As long as you have an ESPHome device runn
 ## 📄 License
 
 This project is licensed under the [MIT License](LICENSE).
+
+## SRCN unit compatibility fix (1.1.1)
+
+A SRCN meter advertising as `YUNM6FF400180426` (MAC
+`26:04:18:00:F4:6F`) reports firmware V5 but uses a per-device query
+payload `65 6D 65`, rather than the fixed V4/V5 probe presets. Its
+verified inner TX XOR key is `0x6D`; the read query on the wire is
+`49 48 A5 A6 C0 C8 C0 FA 9A`.
+
+The coordinator uses this verified query for this MAC only, including when a
+previous query is cached, and leaves other devices on the existing probe path.
+This is a targeted compatibility profile, not general per-device key discovery.
+The post-notification-subscription delay is increased to one second.
+
+Validation: five captured readings passed frame reassembly and decoded to the
+same measurements as the standalone reader. The patched integration was also
+observed polling successfully every 10 seconds in Home Assistant 2026.10.2,
+reporting V5 long-frame mode and live voltage/current/power/energy values.
+Relay, reset and configuration commands were not validated on this meter.
+
+HACS metadata now includes a repository `hacs.json`, the actual documentation
+URL, and the required manifest `issue_tracker`. Automated HACS validation has
+not been run.
+
+Standalone protocol regression checks (requires `cryptography`):
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+### Follow-up: duplicated notification recovery
+
+A later HA session showed every 20-byte and 18-byte BLE notification twice.
+The old reassembler combined the first fragment with its duplicate, failed CRC,
+discarded the whole buffer, then rejected both trailing fragments. This caused
+query timeouts despite successful BLE connections and incoming responses.
+
+The reassembler now preserves the byte stream, searches for the next header
+after a CRC failure, and retains a partial header across callbacks. Regression
+tests cover repeated first/last fragments over consecutive polls, byte-wise
+fragmentation, and recovery after a corrupt frame. Initial successful polling
+alone does not establish long-term connection stability.
+
+A replay of the latest 100 notification chunks from the failure recovered 0 valid
+replies with the original reassembler and 25 with the patch; all recovered
+replies passed both outer CRC and inner checksum validation. The stream recovery
+patch still needs installation and sustained validation on the HA host.
